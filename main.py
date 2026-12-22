@@ -126,6 +126,67 @@ class Tile:
             )
 
 
+class HP:
+    """
+    HPに関するクラス
+    """
+    def __init__(self):
+        self.num = 100
+        self.damage_flash_until = 0
+        self.processed_judges = 0
+
+    def damage(self, amount=0):
+        """HPを減らし、0未満にならないようにする"""
+        self.num = max(0, self.num - amount)
+        if amount > 0:
+            self.damage_flash_until = pg.time.get_ticks() + 180
+
+    def heal(self, amount=0):
+        """HPを回復し、100を超えないようにする"""
+        self.num = min(100, self.num + amount)
+
+    def apply_judge(self, judge):
+        """判定結果に応じてHPを変化させる"""
+        hp_changes = {
+            "perfect": 3,
+            "good": 1,
+            "miss": -10,
+        }
+        change = hp_changes.get(judge, 0)
+        if change >= 0:
+            self.heal(change)
+        else:
+            self.damage(-change)
+
+    def apply_judge_list(self, judge_list):
+        """蓄積された判定リストの未処理分だけHPへ反映する"""
+        if len(judge_list) < self.processed_judges:
+            self.processed_judges = 0
+
+        for judge in judge_list[self.processed_judges:]:
+            self.apply_judge(judge)
+
+        self.processed_judges = len(judge_list)
+
+    def update(self, screen: pg.Surface):
+        """画面右上にHPゲージを表示する"""
+        if pg.time.get_ticks() < self.damage_flash_until:
+            flash = pg.Surface((WIDTH, HEIGHT), pg.SRCALPHA)
+            flash.fill((255, 0, 0, 55))
+            screen.blit(flash, (0, 0))
+
+        x = WIDTH - 150
+        y = 25
+        bar_width = 140
+        pg.draw.rect(screen, GRAY, (x, y, bar_width, 20), 2)
+        pg.draw.rect(
+            screen,
+            (255, 80, 80),
+            (x + 2, y + 2, int((bar_width - 4) * self.num / 100), 16)
+        )
+        draw_text(f"HP {self.num}", 30, x + bar_width // 2, y + 38)
+
+            
 def draw_lanes():
     """4つのレーンを描画する"""
 
@@ -180,12 +241,16 @@ def main():
     # タイルを管理するリスト
     tiles = []
 
+    # 残機を管理するクラス
+    hp = HP()
+
     # 音楽と時間の初期設定
     music = None
     start_time = 0
     beat = 0
     elapsed = 0
     hit_until = 0
+    judge_HP = []
 
     while True:
         draw_background()
@@ -266,6 +331,10 @@ def main():
                         start_time = pg.time.get_ticks()
                         elapsed = 0
                         hit_until = 0
+                        judge_HP.clear()
+                        hp.num = 100
+                        hp.damage_flash_until = 0
+                        hp.processed_judges = 0
                         scene = "game"
 
                 # ゲーム画面
@@ -284,10 +353,16 @@ def main():
                                     # 成功したタイルを削除
                                     tiles.remove(tile)
                                     hit_until = elapsed + 150
+
+                                    # 判定クラスがjudge_HPへ判定結果を追加
                                     break
 
                 # クリア画面
                 elif scene == "clear":
+                    if event.key == pg.K_RETURN:
+                        scene = "start"
+
+                elif scene == "gameover":
                     if event.key == pg.K_RETURN:
                         scene = "start"
 
@@ -330,6 +405,7 @@ def main():
         # ゲーム画面の描画
         elif scene == "game":
             draw_lanes()
+            hp.update(screen)
 
             # タイルの移動と描画
             for tile in tiles[:]:
@@ -339,6 +415,7 @@ def main():
                 # 判定時間を過ぎたタイルを削除
                 if elapsed > tile.hit_time + 150:
                     tiles.remove(tile)
+                    judge_HP.append("miss")
 
             # 入力成功時の表示
             if elapsed < hit_until:
@@ -346,14 +423,23 @@ def main():
 
             # 曲名を表示
             draw_text(songs[song_index][0], 35, 80, 40)
+            hp.apply_judge_list(judge_HP)
+            if hp.num == 0:
+                pg.mixer.stop()
+                scene = "gameover"
 
             # 曲が終了したらクリア画面へ
-            if not tiles and not pg.mixer.get_busy():
+            if scene == "game" and not tiles and not pg.mixer.get_busy():
                 scene = "clear"
 
         # クリア画面の描画
         elif scene == "clear":
             draw_text("GAME CLEAR!", 90, 400, 270, YELLOW)
+            draw_text("ENTER : TITLE", 45, 400, 420)
+
+        # ゲームオーバー画面の描画
+        elif scene == "gameover":
+            draw_text("GAME OVER", 90, 400, 270, (255, 80, 80))
             draw_text("ENTER : TITLE", 45, 400, 420)
 
         # 画面の更新
